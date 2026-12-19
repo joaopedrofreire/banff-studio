@@ -56,13 +56,6 @@ jobs:
       - name: Build & self-test Python sidecar (PyInstaller --onedir)
         run: python sidecar/build_sidecar.py
 
-      - name: Ad-hoc sign sidecar binaries on macOS
-        if: runner.os == 'macOS'
-        run: |
-          find src-tauri/binaries/sidecar_bundle -type f \( -name "*.dylib" -o -name "*.so" -o -name "Python" \) -exec codesign --force --sign - {} +
-          codesign --force --sign - src-tauri/binaries/sidecar_bundle/banff-sidecar
-          src-tauri/binaries/sidecar_bundle/banff-sidecar --self-test
-
       - name: Install frontend dependencies
         run: npm ci
 
@@ -96,7 +89,8 @@ jobs:
             test -x "$BUNDLED_EXE"
             "$BUNDLED_EXE" --self-test
           else
-            BUNDLED_EXE="src-tauri/target/release/sidecar_bundle/banff-sidecar.exe"
-            test -f "$BUNDLED_EXE"
+            BUNDLED_EXE="$(find src-tauri/target/release -name 'banff-sidecar.exe' | head -n 1)"
+            echo "Windows bundled sidecar: $BUNDLED_EXE"
+            test -n "$BUNDLED_EXE"
             "$BUNDLED_EXE" --self-test
           fi

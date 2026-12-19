@@ -12,11 +12,48 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{Manager, RunEvent, State};
 
-struct SidecarState {
+#[derive(Default)]
+struct SidecarInner {
     port: Mutex<Option<u16>>,
     error: Mutex<Option<String>>,
     child: Mutex<Option<Child>>,
 }
+
+impl SidecarInner {
+    fn set_port(&self, port: u16) {
+        if let Ok(mut g) = self.port.lock() {
+            *g = Some(port);
+        };
+    }
+
+    fn get_port(&self) -> Option<u16> {
+        self.port.lock().ok().and_then(|g| *g)
+    }
+
+    fn set_error(&self, msg: String) {
+        if let Ok(mut g) = self.error.lock() {
+            if g.is_none() {
+                *g = Some(msg);
+            }
+        };
+    }
+
+    fn get_error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn set_child(&self, child: Child) {
+        if let Ok(mut g) = self.child.lock() {
+            *g = Some(child);
+        };
+    }
+
+    fn take_child(&self) -> Option<Child> {
+        self.child.lock().ok().and_then(|mut g| g.take())
+    }
+}
+
+struct SidecarState(Arc<SidecarInner>);
 
 #[derive(Serialize)]
 struct SidecarStatusPayload {
@@ -27,8 +64,8 @@ struct SidecarStatusPayload {
 
 #[tauri::command]
 fn get_sidecar_status(state: State<'_, SidecarState>) -> SidecarStatusPayload {
-    let port = state.port.lock().ok().and_then(|g| *g);
-    let err = state.error.lock().ok().and_then(|g| g.clone());
+    let port = state.0.get_port();
+    let err = state.0.get_error();
     let status = if port.is_some() {
         "ready".to_string()
     } else if err.is_some() {
@@ -45,13 +82,12 @@ fn get_sidecar_status(state: State<'_, SidecarState>) -> SidecarStatusPayload {
 
 #[tauri::command]
 fn get_sidecar_port(state: State<'_, SidecarState>) -> Result<u16, String> {
-    if let Some(err) = state.error.lock().map_err(|e| e.to_string())?.clone() {
+    if let Some(err) = state.0.get_error() {
         return Err(err);
     }
     state
-        .port
-        .lock()
-        .map_err(|e| e.to_string())?
+        .0
+        .get_port()
         .ok_or_else(|| "Sidecar ainda inicializando.".to_string())
 }
 
@@ -131,32 +167,25 @@ fn resolve_sidecar_executable(app: &tauri::App) -> Result<PathBuf, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let state = SidecarState {
-        port: Mutex::new(None),
-        error: Mutex::new(None),
-        child: Mutex::new(None),
-    };
+    let inner = Arc::new(SidecarInner::default());
+    let setup_inner = Arc::clone(&inner);
+    let exit_inner = Arc::clone(&inner);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(state)
+        .manage(SidecarState(inner))
         .invoke_handler(tauri::generate_handler![get_sidecar_port, get_sidecar_status])
-        .setup(|app| {
+        .setup(move |app| {
             let workspace_dir = app
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("banff-studio"));
             let _ = std::fs::create_dir_all(&workspace_dir);
 
-            let app_handle = app.handle().clone();
-
             let sidecar_exe = match resolve_sidecar_executable(app) {
                 Ok(path) => path,
                 Err(msg) => {
-                    let st = app_handle.state::<SidecarState>();
-                    if let Ok(mut g) = st.error.lock() {
-                        *g = Some(msg);
-                    }
+                    setup_inner.set_error(msg);
                     return Ok(());
                 }
             };
@@ -186,27 +215,18 @@ pub fn run() {
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
-                    let st = app_handle.state::<SidecarState>();
-                    if let Ok(mut g) = st.error.lock() {
-                        *g = Some(format!(
-                            "Falha ao iniciar sidecar ({}): {}",
-                            sidecar_exe.display(),
-                            e
-                        ));
-                    }
+                    setup_inner.set_error(format!(
+                        "Falha ao iniciar sidecar ({}): {}",
+                        sidecar_exe.display(),
+                        e
+                    ));
                     return Ok(());
                 }
             };
 
             let stdout = child.stdout.take();
             let stderr = child.stderr.take();
-
-            {
-                let st = app_handle.state::<SidecarState>();
-                if let Ok(mut g) = st.child.lock() {
-                    *g = Some(child);
-                }
-            }
+            setup_inner.set_child(child);
 
             let stderr_buf: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
             if let Some(err_pipe) = stderr {
@@ -218,13 +238,14 @@ pub fn run() {
                             if buf.len() < 50 {
                                 buf.push(line);
                             }
-                        }
+                        };
                     }
                 });
             }
 
             if let Some(out_pipe) = stdout {
                 let stderr_clone = Arc::clone(&stderr_buf);
+                let thread_inner = Arc::clone(&setup_inner);
                 std::thread::spawn(move || {
                     let reader = BufReader::new(out_pipe);
                     let mut found_port = false;
@@ -233,40 +254,26 @@ pub fn run() {
                             if let Ok(port) = port_str.trim().parse::<u16>() {
                                 found_port = true;
                                 if wait_for_health(port, Duration::from_secs(20)) {
-                                    let st = app_handle.state::<SidecarState>();
-                                    if let Ok(mut g) = st.port.lock() {
-                                        *g = Some(port);
-                                    }
+                                    thread_inner.set_port(port);
                                 } else {
-                                    let st = app_handle.state::<SidecarState>();
-                                    if let Ok(mut g) = st.error.lock() {
-                                        *g = Some(format!(
-                                            "Sidecar anunciou porta {}, mas /health não respondeu em 20s.",
-                                            port
-                                        ));
-                                    }
+                                    thread_inner.set_error(format!(
+                                        "Sidecar anunciou porta {}, mas /health não respondeu em 20s.",
+                                        port
+                                    ));
                                 }
                             }
                         }
                     }
 
-                    if !found_port {
+                    if !found_port && thread_inner.get_port().is_none() {
                         let err_output = stderr_clone
                             .lock()
                             .map(|b| b.join("\n"))
                             .unwrap_or_default();
-                        let st = app_handle.state::<SidecarState>();
-                        let already_has_port = st.port.lock().ok().and_then(|g| *g).is_some();
-                        if !already_has_port {
-                            if let Ok(mut g) = st.error.lock() {
-                                if g.is_none() {
-                                    *g = Some(format!(
-                                        "Sidecar encerrou antes de anunciar a porta HTTP.\n{}",
-                                        err_output
-                                    ));
-                                }
-                            }
-                        }
+                        thread_inner.set_error(format!(
+                            "Sidecar encerrou antes de anunciar a porta HTTP.\n{}",
+                            err_output
+                        ));
                     }
                 });
             }
@@ -276,18 +283,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("erro ao construir aplicação Tauri");
 
-    app.run(|app_handle, event| {
+    app.run(move |_app_handle, event| {
         if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
-            let maybe_child = {
-                let st = app_handle.state::<SidecarState>();
-                let taken = if let Ok(mut guard) = st.child.lock() {
-                    guard.take()
-                } else {
-                    None
-                };
-                taken
-            };
-            if let Some(mut child) = maybe_child {
+            if let Some(mut child) = exit_inner.take_child() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
