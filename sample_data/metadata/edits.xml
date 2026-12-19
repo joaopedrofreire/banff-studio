@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<banffProcessor>
+<edits>
+  <editid>REGRA_RECEITA_POS</editid>
+  <leftside>RECEITA</leftside>
+  <operator>&gt;=</operator>
+  <rightside>0</rightside>
+</edits>
+<edits>
+  <editid>REGRA_CUSTO_MENOR_RECEITA</editid>
+  <leftside>RECEITA - CUSTO</leftside>
+  <operator>&gt;=</operator>
+  <rightside>0</rightside>
+</edits>
+<edits>
+  <editid>REGRA_DESPESA_POS</editid>
+  <leftside>DESPESA</leftside>
+  <operator>&gt;=</operator>
+  <rightside>0</rightside>
+</edits>
+</banffProcessor>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<banffProcessor>
+<jobs>
+  <jobid>exemplo_empresas</jobid>
+  <seqno>1</seqno>
+  <process>editstats</process>
+  <editgroupid>DEFAULT</editgroupid>
+</jobs>
+<jobs>
+  <jobid>exemplo_empresas</jobid>
+  <seqno>2</seqno>
+  <process>errorloc</process>
+  <editgroupid>DEFAULT</editgroupid>
+</jobs>
+<jobs>
+  <jobid>exemplo_empresas</jobid>
+  <seqno>3</seqno>
+  <process>donorimputation</process>
+  <editgroupid>DEFAULT</editgroupid>
+  <specid>DON_3</specid>
+</jobs>
+</banffProcessor>

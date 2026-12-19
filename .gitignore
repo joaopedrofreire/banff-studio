@@ -1,0 +1,25 @@
+# Frontend
+node_modules/
+dist/
+*.local
+*.tsbuildinfo
+
+# Python / Sidecar
+sidecar/.venv/
+sidecar/dist/
+sidecar/build/
+sidecar/*.spec
+__pycache__/
+*.py[cod]
+workspace/
+runs/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
