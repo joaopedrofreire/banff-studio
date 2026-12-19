@@ -10,6 +10,7 @@ Uso:
 
 from __future__ import annotations
 
+import importlib.util
 import platform
 import shutil
 import subprocess
@@ -44,6 +45,13 @@ def build() -> None:
 
     print(f"[build_sidecar] Target triple detectado: {triple}")
 
+    collect_args: list[str] = []
+    for pkg in ("duckdb", "pyarrow", "banffprocessor", "banff"):
+        if importlib.util.find_spec(pkg) is not None:
+            collect_args.extend(["--collect-all", pkg])
+        else:
+            print(f"[build_sidecar] Aviso: pacote '{pkg}' não instalado; ignorando --collect-all.")
+
     cmd = [
         sys.executable,
         "-m",
@@ -59,14 +67,7 @@ def build() -> None:
         str(build_dir),
         "--specpath",
         str(sidecar_dir),
-        "--collect-all",
-        "duckdb",
-        "--collect-all",
-        "pyarrow",
-        "--collect-all",
-        "banffprocessor",
-        "--collect-all",
-        "banff",
+        *collect_args,
         "--hidden-import",
         "uvicorn.logging",
         "--hidden-import",
