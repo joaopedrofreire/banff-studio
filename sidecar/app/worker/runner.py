@@ -297,16 +297,22 @@ def start_run(
     }
     _write_json(run_dir / "manifest.json", manifest)
 
-    worker_script = run_dir / "_worker.py"
-    worker_script.write_text(_worker_entrypoint_script(), encoding="utf-8")
+    if getattr(sys, "frozen", False):
+        worker_cmd = [sys.executable, "--worker", str(run_dir), mode]
+    else:
+        main_script = Path(__file__).resolve().parents[2] / "main.py"
+        worker_cmd = [sys.executable, str(main_script), "--worker", str(run_dir), mode]
 
-    proc = subprocess.Popen(
-        [sys.executable, str(worker_script), str(run_dir), mode],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        cwd=str(run_dir),
-    )
+    popen_kwargs: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+        "cwd": str(run_dir),
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    proc = subprocess.Popen(worker_cmd, **popen_kwargs)
     with _LOCK:
         _ACTIVE_PROCS[run_id] = proc
 

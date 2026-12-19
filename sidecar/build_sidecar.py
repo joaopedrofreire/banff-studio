@@ -67,6 +67,10 @@ def build() -> None:
         str(build_dir),
         "--specpath",
         str(sidecar_dir),
+        "--paths",
+        str(sidecar_dir),
+        "--collect-submodules",
+        "app",
         *collect_args,
         "--hidden-import",
         "uvicorn.logging",
@@ -81,22 +85,19 @@ def build() -> None:
     print("[build_sidecar] Executando:", " ".join(cmd))
     subprocess.run(cmd, check=True, cwd=str(sidecar_dir))
 
-    # Copia o conteúdo do bundle --onedir para src-tauri/binaries/sidecar_bundle
-    # (incluído em bundle.resources) e o executável nomeado com target triple exigido pelo Tauri
+    # Copia o diretório completo do PyInstaller (--onedir, incluindo _internal/)
+    # resolvendo symlinks (symlinks=False) para evitar erro EISDIR no tauri-bundler
     src_bundle_dir = dist_dir / base_name
     dst_bundle_dir = tauri_bin_dir / "sidecar_bundle"
     if dst_bundle_dir.exists():
         shutil.rmtree(dst_bundle_dir)
-    shutil.copytree(src_bundle_dir, dst_bundle_dir)
+    shutil.copytree(src_bundle_dir, dst_bundle_dir, symlinks=False)
 
-    src_exe = src_bundle_dir / f"{base_name}{ext}"
-    dst_exe = tauri_bin_dir / f"{base_name}-{triple}{ext}"
-    if dst_exe.exists():
-        dst_exe.unlink()
-    shutil.copy2(src_exe, dst_exe)
+    src_exe = dst_bundle_dir / f"{base_name}{ext}"
+    print(f"[build_sidecar] Executando auto-teste do binário empacotado: {src_exe} --self-test")
+    subprocess.run([str(src_exe), "--self-test"], check=True)
 
-    print(f"[build_sidecar] OK -> {dst_exe}")
-    print(f"[build_sidecar] Bundle --onedir -> {dst_bundle_dir}")
+    print(f"[build_sidecar] Bundle --onedir validado com sucesso -> {dst_bundle_dir}")
 
 
 if __name__ == "__main__":

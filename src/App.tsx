@@ -86,7 +86,11 @@ export default function App() {
         return api.listRuns();
       })
       .then((r) => setRunsHistory(r.runs))
-      .catch(() => {});
+      .catch((e) => {
+        if (e && typeof e === "object" && "what_happened" in e) {
+          setError(e as FriendlyError);
+        }
+      });
   }, []);
 
   useEffect(() => {

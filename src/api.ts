@@ -10,22 +10,66 @@ import type {
 } from "./types";
 
 let cachedBaseUrl: string | null = null;
+let pendingResolve: Promise<string> | null = null;
+
+interface SidecarStatusPayload {
+  status: "starting" | "ready" | "error";
+  port: number | null;
+  error: string | null;
+}
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+async function resolveTauriBaseUrl(): Promise<string> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const deadline = Date.now() + 25_000;
+
+  while (Date.now() < deadline) {
+    const st = await invoke<SidecarStatusPayload>("get_sidecar_status");
+    if (st.status === "ready" && st.port) {
+      const url = `http://127.0.0.1:${st.port}`;
+      cachedBaseUrl = url;
+      return url;
+    }
+    if (st.status === "error") {
+      throw {
+        code: "SIDECAR_STARTUP_ERROR",
+        title: "Falha ao iniciar o motor local do Banff Studio",
+        what_happened: "O processo Python interno (sidecar) não pôde ser iniciado pelo aplicativo.",
+        what_to_do: [
+          "No macOS, caso o Gatekeeper tenha bloqueado arquivos internos, execute: xattr -cr \"/Applications/Banff Studio.app\"",
+          "No Windows, verifique se o antivírus/SmartScreen bloqueou banff-sidecar.exe.",
+          "Expanda 'Ver detalhes técnicos' abaixo para ver a mensagem exata do sistema.",
+        ],
+        technical_details: st.error || "Erro desconhecido ao iniciar sidecar.",
+      } satisfies FriendlyError;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  throw {
+    code: "SIDECAR_TIMEOUT",
+    title: "Tempo esgotado aguardando o motor local",
+    what_happened: "O serviço local demorou mais de 25 segundos para responder na inicialização.",
+    what_to_do: [
+      "Feche e abra o Banff Studio novamente.",
+      "Na primeira abertura após instalar, o antivírus pode atrasar o carregamento das bibliotecas Python.",
+    ],
+    technical_details: "Timeout de 25s aguardando get_sidecar_status == ready.",
+  } satisfies FriendlyError;
+}
+
 export async function getApiBaseUrl(): Promise<string> {
   if (cachedBaseUrl) return cachedBaseUrl;
   if (isTauriRuntime()) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const port = await invoke<number>("get_sidecar_port");
-      cachedBaseUrl = `http://127.0.0.1:${port}`;
-      return cachedBaseUrl;
-    } catch {
-      // fallback para dev server local
+    if (!pendingResolve) {
+      pendingResolve = resolveTauriBaseUrl().finally(() => {
+        pendingResolve = null;
+      });
     }
+    return pendingResolve;
   }
   const fallback = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
   cachedBaseUrl = fallback;
@@ -58,13 +102,28 @@ export async function pickSaveFile(defaultName: string, extensions: string[]): P
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const base = await getApiBaseUrl();
-  const res = await fetch(`${base}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers || {}),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers || {}),
+      },
+    });
+  } catch (err) {
+    throw {
+      code: "NETWORK_ERROR",
+      title: "Sem conexão com o motor local",
+      what_happened: `Não foi possível conectar em ${base}${path}.`,
+      what_to_do: [
+        "Verifique se o serviço local (sidecar) está em execução.",
+        "Reinicie o aplicativo caso o problema persista.",
+      ],
+      technical_details: String(err),
+    } satisfies FriendlyError;
+  }
+
   if (!res.ok) {
     let payload: unknown = null;
     try {
@@ -81,8 +140,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       title: "Falha na comunicação com o motor local",
       what_happened: typeof detail === "string" ? detail : `A API local respondeu com status ${res.status}.`,
       what_to_do: [
-        "Verifique se o serviço local (sidecar) está em execução.",
-        "Reinicie o aplicativo caso o erro persista.",
+        "Verifique os parâmetros informados e tente novamente.",
+        "Expanda os detalhes técnicos abaixo para diagnóstico.",
       ],
       technical_details: JSON.stringify(payload ?? res.statusText, null, 2),
     } satisfies FriendlyError;

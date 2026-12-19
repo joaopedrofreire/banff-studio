@@ -14,11 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            python_arch: x64
-          - os: macos-latest
-            python_arch: x64
+        os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -28,17 +24,21 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          architecture: ${{ matrix.python_arch }}
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
 
       - name: Install Python sidecar dependencies
         shell: bash
@@ -53,19 +53,50 @@ jobs:
             pip install -r sidecar/requirements.txt
           fi
 
-      - name: Build Python sidecar (PyInstaller --onedir)
+      - name: Build & self-test Python sidecar (PyInstaller --onedir)
+        run: python sidecar/build_sidecar.py
+
+      - name: Ad-hoc sign sidecar binaries on macOS
+        if: runner.os == 'macOS'
         run: |
-          python sidecar/build_sidecar.py
+          find src-tauri/binaries/sidecar_bundle -type f \( -name "*.dylib" -o -name "*.so" -o -name "Python" \) -exec codesign --force --sign - {} +
+          codesign --force --sign - src-tauri/binaries/sidecar_bundle/banff-sidecar
+          src-tauri/binaries/sidecar_bundle/banff-sidecar --self-test
 
       - name: Install frontend dependencies
         run: npm ci
 
-      - name: Build Tauri desktop bundle
+      - name: Build Tauri desktop bundle & publish release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SIGNING_IDENTITY: "-"
         with:
           tagName: v__VERSION__
           releaseName: "Banff Studio v__VERSION__"
-          releaseDraft: true
+          releaseBody: |
+            ## Banff Studio v__VERSION__
+
+            ### Instaladores
+            - **Windows (x64)** — Motor completo `banff` + `banffprocessor` + `DuckDB`: baixe `Banff.Studio___VERSION___x64-setup.exe` ou `.msi`.
+            - **macOS (Apple Silicon / ARM64)** — Interface nativa + `DuckDB` em Modo Simulação: baixe `Banff.Studio___VERSION___aarch64.dmg`.
+
+            > **Aviso macOS (Gatekeeper):** Como o instalador não possui certificado pago Apple Developer ID, após arrastar o **Banff Studio.app** para `/Applications`, rode uma única vez no Terminal antes de abrir:
+            > ```bash
+            > xattr -cr "/Applications/Banff Studio.app"
+            > ```
+          releaseDraft: false
           prerelease: false
+
+      - name: Verify bundled sidecar inside final Tauri output
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            BUNDLED_EXE="src-tauri/target/release/bundle/macos/Banff Studio.app/Contents/Resources/sidecar_bundle/banff-sidecar"
+            test -x "$BUNDLED_EXE"
+            "$BUNDLED_EXE" --self-test
+          else
+            BUNDLED_EXE="src-tauri/target/release/sidecar_bundle/banff-sidecar.exe"
+            test -f "$BUNDLED_EXE"
+            "$BUNDLED_EXE" --self-test
+          fi
