@@ -1,4 +1,4 @@
-"""Modelos Pydantic v2 para estratégia guiada e metadados do banffprocessor."""
+"""Modelos Pydantic v2 para estratégia em fluxograma (DAG) e metadados do banffprocessor."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ ProcedureName = Literal[
 
 class EditRule(BaseModel):
     edit_id: str = Field(..., min_length=1, max_length=64)
+    group_id: str = Field(default="DEFAULT", min_length=1, max_length=64)
     left_side: str = Field(..., min_length=1, description="Expressão do lado esquerdo (ex.: receita - despesa)")
     operator: Literal["=", "!=", "<", "<=", ">", ">="] = ">="
     right_side: str = Field(..., min_length=1, description="Expressão do lado direito (ex.: 0)")
@@ -41,6 +42,7 @@ class ProcessControl(BaseModel):
 
 
 class JobStep(BaseModel):
+    step_id: str = ""
     seqno: int = Field(..., ge=1)
     process: ProcedureName
     label: str = ""
@@ -49,11 +51,39 @@ class JobStep(BaseModel):
     spec_id: str | None = None
     control_id: str | None = None
     exclude_where_indata: str | None = None
-    # Parâmetros comuns de donorimputation / errorloc
+    accept_negative: bool = False
+    by_vars: list[str] = Field(default_factory=list)
+    target_vars: list[str] = Field(default_factory=list)
+
+    # Parâmetros de donorimputation / massimputation
     min_donors: int = 3
     percent_donors: float = 10.0
     n_limit: int = 5
+    elig_don: Literal["any", "original"] = "any"
+    random_donor: bool = False
     must_match_vars: list[str] = Field(default_factory=list)
+
+    # Parâmetros de errorloc
+    cardinality: float | None = None
+    time_per_obs: float = 20.0
+
+    # Parâmetros de outlier (Hidiroglou-Berthelot / Sigma-Gap)
+    outlier_method: Literal["HB", "SG"] = "HB"
+    mii: float = 4.0
+    mei: float = 2.5
+    min_obs: int = 5
+
+    # Parâmetros de prorate (Rateio proporcional)
+    prorate_method: Literal["BASIC", "SCALING"] = "BASIC"
+    prorate_decimal: int = 2
+    lower_bound: float = 0.0
+    upper_bound: float = 10.0
+    prorate_modifier: Literal["always", "original", "imputed"] = "always"
+
+    # Parâmetros de estimator
+    estimator_algorithm: Literal["CURMEAN", "PREVV", "CURRATIO", "LR"] = "CURMEAN"
+    aux_vars: list[str] = Field(default_factory=list)
+
     notes: str = ""
 
 

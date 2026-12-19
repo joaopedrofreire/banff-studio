@@ -62,6 +62,7 @@ export type ProcedureName =
 
 export interface EditRule {
   edit_id: string;
+  group_id?: string;
   left_side: string;
   operator: "=" | "!=" | "<" | "<=" | ">" | ">=";
   right_side: string;
@@ -78,6 +79,7 @@ export interface ProcessControl {
 }
 
 export interface JobStep {
+  step_id?: string;
   seqno: number;
   process: ProcedureName;
   label: string;
@@ -85,10 +87,39 @@ export interface JobStep {
   edit_group_id?: string | null;
   spec_id?: string | null;
   control_id?: string | null;
+  accept_negative?: boolean;
+  by_vars?: string[];
+  target_vars?: string[];
+
+  // Donor / Mass Imputation
   min_donors: number;
   percent_donors: number;
   n_limit: number;
+  elig_don?: "any" | "original";
+  random_donor?: boolean;
   must_match_vars: string[];
+
+  // Errorloc
+  cardinality?: number | null;
+  time_per_obs?: number;
+
+  // Outlier
+  outlier_method?: "HB" | "SG";
+  mii?: number;
+  mei?: number;
+  min_obs?: number;
+
+  // Prorate
+  prorate_method?: "BASIC" | "SCALING";
+  prorate_decimal?: number;
+  lower_bound?: number;
+  upper_bound?: number;
+  prorate_modifier?: "always" | "original" | "imputed";
+
+  // Estimator
+  estimator_algorithm?: "CURMEAN" | "PREVV" | "CURRATIO" | "LR";
+  aux_vars?: string[];
+
   notes: string;
 }
 
